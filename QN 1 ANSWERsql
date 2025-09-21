@@ -1,0 +1,248 @@
+-- ecommerce_schema.sql
+-- E-Commerce / Inventory relational schema for MySQL (InnoDB)
+-- Deliverable: CREATE DATABASE + CREATE TABLEs + constraints
+-- Notes: adjust character set / collation or sizes as needed for your environment.
+
+DROP DATABASE IF EXISTS agri_ecommerce;
+CREATE DATABASE agri_ecommerce CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+USE agri_ecommerce;
+
+-- ========================
+-- USERS / AUTH
+-- ========================
+DROP TABLE IF EXISTS users CASCADE;
+CREATE TABLE users (
+  user_id INT AUTO_INCREMENT PRIMARY KEY,
+  email VARCHAR(255) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  full_name VARCHAR(200),
+  phone VARCHAR(30),
+  role ENUM('customer','seller','admin') NOT NULL DEFAULT 'customer',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- ========================
+-- ADDRESSES (one user can have multiple addresses)
+-- ========================
+DROP TABLE IF EXISTS addresses CASCADE;
+CREATE TABLE addresses (
+  address_id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  label VARCHAR(50), -- e.g., "Home", "Farm", "Warehouse"
+  line1 VARCHAR(255) NOT NULL,
+  line2 VARCHAR(255),
+  city VARCHAR(100) NOT NULL,
+  region VARCHAR(100),
+  country VARCHAR(100) NOT NULL DEFAULT 'Kenya',
+  postal_code VARCHAR(20),
+  phone VARCHAR(30),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ========================
+-- CATEGORIES (hierarchical optional parent_id)
+-- ========================
+DROP TABLE IF EXISTS categories CASCADE;
+CREATE TABLE categories (
+  category_id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  slug VARCHAR(120) NOT NULL UNIQUE,
+  parent_id INT DEFAULT NULL,
+  description TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (parent_id) REFERENCES categories(category_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ========================
+-- SUPPLIERS
+-- ========================
+DROP TABLE IF EXISTS suppliers CASCADE;
+CREATE TABLE suppliers (
+  supplier_id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(200) NOT NULL,
+  contact_name VARCHAR(150),
+  contact_email VARCHAR(255),
+  phone VARCHAR(50),
+  address TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- ========================
+-- PRODUCTS
+-- ========================
+DROP TABLE IF EXISTS products CASCADE;
+CREATE TABLE products (
+  product_id INT AUTO_INCREMENT PRIMARY KEY,
+  sku VARCHAR(64) NOT NULL UNIQUE,
+  name VARCHAR(255) NOT NULL,
+  description TEXT,
+  price DECIMAL(12,2) NOT NULL CHECK (price >= 0),
+  weight_kg DECIMAL(8,3) DEFAULT NULL,
+  active TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- ========================
+-- PRODUCTS <-> CATEGORIES (many-to-many)
+-- ========================
+DROP TABLE IF EXISTS product_categories CASCADE;
+CREATE TABLE product_categories (
+  product_id INT NOT NULL,
+  category_id INT NOT NULL,
+  PRIMARY KEY (product_id, category_id),
+  FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY (category_id) REFERENCES categories(category_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ========================
+-- PRODUCT_SUPPLIERS (many-to-many with supplier SKU/price)
+-- ========================
+DROP TABLE IF EXISTS product_suppliers CASCADE;
+CREATE TABLE product_suppliers (
+  product_supplier_id INT AUTO_INCREMENT PRIMARY KEY,
+  product_id INT NOT NULL,
+  supplier_id INT NOT NULL,
+  supplier_sku VARCHAR(120),
+  cost_price DECIMAL(12,2) CHECK (cost_price >= 0),
+  lead_time_days INT DEFAULT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY (supplier_id) REFERENCES suppliers(supplier_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  UNIQUE (product_id, supplier_id, supplier_sku)
+) ENGINE=InnoDB;
+
+-- ========================
+-- INVENTORY (per product, optional per location)
+-- ========================
+DROP TABLE IF EXISTS inventory CASCADE;
+CREATE TABLE inventory (
+  inventory_id INT AUTO_INCREMENT PRIMARY KEY,
+  product_id INT NOT NULL,
+  location VARCHAR(150) DEFAULT 'main-warehouse',
+  quantity INT NOT NULL DEFAULT 0,
+  reserved INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  UNIQUE (product_id, location)
+) ENGINE=InnoDB;
+
+-- ========================
+-- ORDERS
+-- ========================
+DROP TABLE IF EXISTS orders CASCADE;
+CREATE TABLE orders (
+  order_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  billing_address_id INT,
+  shipping_address_id INT,
+  order_status ENUM('pending','confirmed','processing','shipped','delivered','cancelled','refunded') NOT NULL DEFAULT 'pending',
+  subtotal DECIMAL(12,2) NOT NULL CHECK (subtotal >= 0),
+  shipping_fee DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (shipping_fee >= 0),
+  tax DECIMAL(12,2) NOT NULL DEFAULT 0 CHECK (tax >= 0),
+  total DECIMAL(12,2) NOT NULL CHECK (total >= 0),
+  placed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  FOREIGN KEY (billing_address_id) REFERENCES addresses(address_id) ON DELETE SET NULL ON UPDATE CASCADE,
+  FOREIGN KEY (shipping_address_id) REFERENCES addresses(address_id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ========================
+-- ORDER_ITEMS (order line items) — composite PK (order_id, product_id, line_number)
+-- ========================
+DROP TABLE IF EXISTS order_items CASCADE;
+CREATE TABLE order_items (
+  order_id BIGINT NOT NULL,
+  line_number INT NOT NULL,
+  product_id INT NOT NULL,
+  product_name VARCHAR(255) NOT NULL,
+  sku VARCHAR(64),
+  unit_price DECIMAL(12,2) NOT NULL CHECK (unit_price >= 0),
+  quantity INT NOT NULL CHECK (quantity > 0),
+  line_total DECIMAL(12,2) NOT NULL CHECK (line_total >= 0),
+  PRIMARY KEY (order_id, line_number),
+  FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ========================
+-- PAYMENTS
+-- ========================
+DROP TABLE IF EXISTS payments CASCADE;
+CREATE TABLE payments (
+  payment_id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT NOT NULL,
+  payment_method ENUM('mpesa','card','qr','bank_transfer','cash') NOT NULL,
+  payment_status ENUM('initiated','success','failed','refunded') NOT NULL DEFAULT 'initiated',
+  amount DECIMAL(12,2) NOT NULL CHECK (amount >= 0),
+  transaction_ref VARCHAR(200),
+  paid_at TIMESTAMP NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (order_id) REFERENCES orders(order_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  UNIQUE (transaction_ref)
+) ENGINE=InnoDB;
+
+-- ========================
+-- REVIEWS (customers review products)
+-- ========================
+DROP TABLE IF EXISTS reviews CASCADE;
+CREATE TABLE reviews (
+  review_id INT AUTO_INCREMENT PRIMARY KEY,
+  product_id INT NOT NULL,
+  user_id INT NOT NULL,
+  rating TINYINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  title VARCHAR(200),
+  body TEXT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (product_id) REFERENCES products(product_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  UNIQUE (product_id, user_id)
+) ENGINE=InnoDB;
+
+-- ========================
+-- SESSIONS / AUDIT (optional)
+-- ========================
+DROP TABLE IF EXISTS user_sessions CASCADE;
+CREATE TABLE user_sessions (
+  session_id VARCHAR(128) PRIMARY KEY,
+  user_id INT NOT NULL,
+  ip_address VARCHAR(45),
+  user_agent VARCHAR(512),
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- ========================
+-- Useful Indexes (examples)
+-- ========================
+CREATE INDEX idx_products_name ON products(name(100));
+CREATE INDEX idx_orders_user ON orders(user_id);
+CREATE INDEX idx_inventory_product ON inventory(product_id);
+
+-- ========================
+-- Example Data (optional small seed)
+
+INSERT INTO users (email, password_hash, full_name, phone, role)
+VALUES
+  ('john@example.com','$2y$...','John Doe','+254700000001','customer'),
+  ('jane@example.com','$2y$...','Jane Smith','+254700000002','seller');
+
+INSERT INTO categories (name, slug)
+VALUES ('Electronics','electronics'), ('Produce','produce');
+
+INSERT INTO suppliers (name, contact_name, contact_email)
+VALUES ('GreenFarm Supplies', 'Alice', 'alice@greenfarm.example');
+
+INSERT INTO products (sku, name, description, price)
+VALUES ('LAP-001','Laptop Model A','Lightweight laptop',550.00),
+       ('MOU-001','Wireless Mouse','Ergonomic mouse',12.50);
+
+INSERT INTO product_categories (product_id, category_id)
+SELECT p.product_id, c.category_id
+FROM products p
+JOIN categories c ON c.slug = 'electronics' AND p.sku LIKE 'LAP%';
+
+-- End of schema
